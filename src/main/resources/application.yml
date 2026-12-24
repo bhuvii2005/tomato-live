@@ -1,0 +1,77 @@
+server:
+  port: ${PORT:8080}
+
+spring:
+  application:
+    name: tomato-live
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/tomato_live}
+    username: ${DATABASE_USER:tomato}
+    password: ${DATABASE_PASSWORD:tomato_dev_password}
+    hikari:
+      maximum-pool-size: ${DB_POOL_SIZE:30}
+      minimum-idle: 5
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 3000ms
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /docs
+    operations-sorter: method
+
+app:
+  mode: ${APP_MODE:all} # all | api | worker
+  jwt:
+    secret: ${JWT_SECRET:tomato-live-super-secret-jwt-key-change-in-production-256bit}
+    expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
+  webhook:
+    secret: ${PAYMENT_WEBHOOK_SECRET:whsec_aiopen_r2_test}
+    tolerance-seconds: ${WEBHOOK_TOLERANCE_SECONDS:300}
+  eval:
+    enabled: ${ENABLE_EVAL_HOOKS:true}
+  location:
+    offline-timeout-seconds: ${RIDER_OFFLINE_TIMEOUT_SECONDS:60}
+    sweeper-interval-ms: ${RIDER_SWEEPER_INTERVAL_MS:5000}
+  dispatch:
+    offer-timeout-seconds: ${DISPATCH_OFFER_TIMEOUT_SECONDS:30}
+    retry-delay-ms: ${DISPATCH_RETRY_DELAY_MS:1500}
+    radii-km: [3.0, 5.0, 10.0, 25.0]
+    worker-threads: ${DISPATCH_WORKER_THREADS:8}
+    batch-max-pickup-km: 1.0
+    batch-max-detour-km: 2.0
+    batch-min-cosine-similarity: 0.7
+  rate-limit:
+    enabled: ${RATE_LIMIT_ENABLED:true}
+    default-requests-per-minute: ${RATE_LIMIT_DEFAULT_RPM:600}
+    location-requests-per-minute: ${RATE_LIMIT_LOCATION_RPM:1200}
+    support-requests-per-minute: ${RATE_LIMIT_SUPPORT_RPM:60}
+    auth-requests-per-minute: ${RATE_LIMIT_AUTH_RPM:120}
+  ai:
+    gemini-api-key: ${GEMINI_API_KEY:}
+    gemini-model: ${GEMINI_MODEL:gemini-2.5-flash}
+
+logging:
+  level:
+    com.tomato.live: INFO

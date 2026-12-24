@@ -1,0 +1,11 @@
+target/
+.mvn/
+*.class
+*.log
+*.jar
+!**/src/main/**/target/**
+.idea/
+*.iml
+.vscode/
+.env
+.DS_Store
