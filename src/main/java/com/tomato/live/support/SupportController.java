@@ -25,7 +25,7 @@ public class SupportController {
 
     public record SupportAskRequest(
             @JsonAlias({"orderId"}) UUID orderId,
-            @NotBlank String question
+            @NotBlank @JsonAlias({"query", "message", "prompt"}) String question
     ) {}
 
     @PostMapping("/api/support/ask")

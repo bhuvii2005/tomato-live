@@ -17,12 +17,12 @@ public final class OrderDtos {
     private OrderDtos() {}
 
     public record LatLng(
-            @DecimalMin("-90.0") @DecimalMax("90.0") double lat,
-            @DecimalMin("-180.0") @DecimalMax("180.0") double lng
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") @JsonAlias({"latitude"}) Double lat,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") @JsonAlias({"lon", "longitude"}) Double lng
     ) {}
 
     public record OrderItemInput(
-            @JsonAlias({"item_id", "menu_item_id", "itemName"}) String name,
+            @JsonAlias({"id", "item_id", "menu_item_id", "itemName"}) String name,
             @JsonAlias({"qty"}) @Min(1) Integer quantity,
             @JsonAlias({"unit_price", "unitPrice"}) @DecimalMin("0.0") BigDecimal price
     ) {}
@@ -31,7 +31,7 @@ public final class OrderDtos {
             @NotNull @JsonAlias({"restaurantId"}) UUID restaurantId,
             @JsonAlias({"customerId"}) UUID customerId,
             @Valid List<OrderItemInput> items,
-            @DecimalMin("0.0") BigDecimal total,
+            @DecimalMin("0.0") @JsonAlias({"amount", "total_amount", "totalAmount"}) BigDecimal total,
             @Valid @JsonAlias({"delivery_location", "destination", "dropoff_location"}) LatLng dropoff,
             @DecimalMin("-90.0") @DecimalMax("90.0") @JsonAlias({"delivery_lat", "dropoffLat"}) Double dropoffLat,
             @DecimalMin("-180.0") @DecimalMax("180.0") @JsonAlias({"delivery_lng", "dropoffLng"}) Double dropoffLng

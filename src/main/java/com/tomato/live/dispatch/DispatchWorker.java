@@ -8,10 +8,9 @@ import com.tomato.live.locations.RiderLocationService;
 import com.tomato.live.orders.OrderEntity;
 import com.tomato.live.orders.OrderRepository;
 import com.tomato.live.orders.OrderStatus;
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.redis.connection.stream.*;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -33,7 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Never invoked inside an HTTP request thread.
  */
 @Service
-public class DispatchWorker {
+public class DispatchWorker implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(DispatchWorker.class);
 
@@ -88,14 +87,16 @@ public class DispatchWorker {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    @PostConstruct
+    @Override
     public void start() {
         if (!properties.isWorkerEnabled()) {
             log.info("Dispatch worker disabled (app.mode={})", properties.getMode());
             return;
         }
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
         ensureConsumerGroup();
-        running.set(true);
         workerPool = Executors.newFixedThreadPool(properties.getDispatch().getWorkerThreads());
         consumerExecutor = Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "dispatch-stream-consumer");
@@ -107,11 +108,23 @@ public class DispatchWorker {
                 consumerName, properties.getDispatch().getWorkerThreads());
     }
 
-    @PreDestroy
+    @Override
     public void stop() {
-        running.set(false);
+        if (!running.compareAndSet(true, false)) {
+            return;
+        }
         if (consumerExecutor != null) consumerExecutor.shutdownNow();
         if (workerPool != null) workerPool.shutdownNow();
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running.get();
+    }
+
+    @Override
+    public int getPhase() {
+        return Integer.MAX_VALUE - 10;
     }
 
     private void ensureConsumerGroup() {
@@ -157,7 +170,10 @@ public class DispatchWorker {
                         try {
                             Object rawOrderId = rec.getValue().get("order_id");
                             if (rawOrderId != null) {
-                                dispatchOrder(UUID.fromString(String.valueOf(rawOrderId)));
+                                String idStr = (rawOrderId instanceof byte[] b)
+                                        ? new String(b, java.nio.charset.StandardCharsets.UTF_8)
+                                        : String.valueOf(rawOrderId);
+                                dispatchOrder(UUID.fromString(idStr));
                             }
                         } catch (Exception e) {
                             log.error("Error processing dispatch stream record {}: {}", rec.getId(), e.getMessage());
@@ -253,7 +269,7 @@ public class DispatchWorker {
     private CandidateChoice findBestCandidate(OrderEntity order, List<Double> radii, Set<UUID> excludedRiders) {
         for (double radiusKm : radii) {
             List<LocationDtos.NearbyRider> nearby = locationService.findNearestOnlineRiders(
-                    order.getPickupLat(), order.getPickupLng(), radiusKm, 60
+                    order.getPickupLat(), order.getPickupLng(), radiusKm, 500
             );
             if (nearby.isEmpty()) continue;
 
@@ -384,7 +400,7 @@ public class DispatchWorker {
      */
     @Scheduled(fixedDelay = 500)
     public void processDueTimers() {
-        if (!properties.isWorkerEnabled()) return;
+        if (!properties.isWorkerEnabled() || !running.get()) return;
         String nowMs = String.valueOf(Instant.now().toEpochMilli());
 
         // 1. Pop expired offers
@@ -397,7 +413,10 @@ public class DispatchWorker {
         if (expiredOfferIds != null) {
             for (Object rawId : expiredOfferIds) {
                 try {
-                    UUID offerId = UUID.fromString(String.valueOf(rawId));
+                    String idStr = (rawId instanceof byte[] b)
+                            ? new String(b, java.nio.charset.StandardCharsets.UTF_8)
+                            : String.valueOf(rawId);
+                    UUID offerId = UUID.fromString(idStr);
                     if (workerPool != null) {
                         workerPool.submit(() -> offerAcceptService.expireOfferIfPending(offerId));
                     } else {
@@ -419,7 +438,10 @@ public class DispatchWorker {
         if (retryOrderIds != null) {
             for (Object rawOrderId : retryOrderIds) {
                 try {
-                    queueService.enqueueDispatch(UUID.fromString(String.valueOf(rawOrderId)), "retry_timer");
+                    String idStr = (rawOrderId instanceof byte[] b)
+                            ? new String(b, java.nio.charset.StandardCharsets.UTF_8)
+                            : String.valueOf(rawOrderId);
+                    queueService.enqueueDispatch(UUID.fromString(idStr), "retry_timer");
                 } catch (Exception ignored) {}
             }
         }
@@ -431,11 +453,28 @@ public class DispatchWorker {
      */
     @Scheduled(fixedDelay = 10000)
     public void databaseSafetySweep() {
-        if (!properties.isWorkerEnabled()) return;
+        if (!properties.isWorkerEnabled() || !running.get()) return;
         try {
-            List<UUID> expired = offerRepository.findExpiredPendingOfferIds(Instant.now());
+            Instant now = Instant.now();
+            List<UUID> expired = offerRepository.findExpiredPendingOfferIds(now);
             for (UUID offerId : expired) {
                 offerAcceptService.expireOfferIfPending(offerId);
+            }
+
+            // Recover any stranded READY unassigned orders without an active pending offer
+            Instant strandedCutoff = now.minusSeconds(3);
+            List<OrderEntity> readyUnassigned = orderRepository.findReadyUnassignedOrders();
+            for (OrderEntity order : readyUnassigned) {
+                if (order.getReadyAt() != null && order.getReadyAt().isAfter(strandedCutoff)) {
+                    continue;
+                }
+                if (offerRepository.findActivePendingOfferForOrder(order.getId(), now).isEmpty()) {
+                    Double scheduledRetry = redisTemplate.opsForZSet()
+                            .score(DispatchQueueService.RETRY_ORDERS_ZSET, order.getId().toString());
+                    if (scheduledRetry == null) {
+                        queueService.enqueueDispatch(order.getId(), "safety_sweep");
+                    }
+                }
             }
         } catch (Exception e) {
             log.warn("Database safety sweep encountered error: {}", e.getMessage());

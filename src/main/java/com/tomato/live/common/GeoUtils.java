@@ -46,7 +46,7 @@ public final class GeoUtils {
      */
     public static int travelTimeSeconds(double roadKm, double speedKmh) {
         double clamped = clampSpeedKmh(speedKmh);
-        return Math.max(30, (int) Math.round((roadKm / clamped) * 3600.0));
+        return Math.max(5, (int) Math.round((roadKm / clamped) * 3600.0));
     }
 
     /**

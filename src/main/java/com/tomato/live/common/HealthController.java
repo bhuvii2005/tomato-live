@@ -2,6 +2,8 @@ package com.tomato.live.common;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.data.redis.connection.RedisConnectionCommands;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -39,7 +41,7 @@ public class HealthController {
         }
 
         try {
-            String pong = redisTemplate.getConnectionFactory().getConnection().ping();
+            String pong = redisTemplate.execute((RedisCallback<String>) RedisConnectionCommands::ping);
             if (!"PONG".equalsIgnoreCase(pong)) {
                 redisStatus = "unexpected: " + pong;
                 healthy = false;

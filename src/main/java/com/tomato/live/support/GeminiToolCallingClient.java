@@ -6,9 +6,11 @@ import com.tomato.live.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
+import java.time.Duration;
 import java.util.*;
 
 /**
@@ -32,8 +34,12 @@ public class GeminiToolCallingClient {
         this.properties = properties;
         this.supportTools = supportTools;
         this.objectMapper = objectMapper;
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(4));
+        requestFactory.setReadTimeout(Duration.ofSeconds(8));
         this.restClient = RestClient.builder()
                 .baseUrl("https://generativelanguage.googleapis.com")
+                .requestFactory(requestFactory)
                 .build();
     }
 
@@ -141,7 +147,8 @@ public class GeminiToolCallingClient {
 
     private boolean passesGroundingCheck(String answer, String verifiedStatus) {
         String upper = answer.toUpperCase();
-        // Ensure it does not falsely claim DELIVERED or CANCELLED when the order is not in that terminal state
+        // Must explicitly reflect the verified DB status and never falsely claim a different terminal state
+        if (!upper.contains(verifiedStatus.toUpperCase())) return false;
         if (!"DELIVERED".equals(verifiedStatus) && upper.contains("HAS BEEN DELIVERED")) return false;
         if (!"CANCELLED".equals(verifiedStatus) && upper.contains("HAS BEEN CANCELLED")) return false;
         return true;

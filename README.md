@@ -104,7 +104,25 @@ The stream automatically closes cleanly after emitting a terminal (`DELIVERED` o
 | `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | Secret for HMAC-SHA256 webhook verification |
 | `ENABLE_EVAL_HOOKS` | `true` | Enables `POST /api/eval/actors` (`false` returns `404`) |
 | `GEMINI_API_KEY` | *(optional)* | Enables live Gemini tool calling for `/api/support/ask` (falls back cleanly to grounded tools engine if unset) |
-| `RATE_LIMIT_ENABLED` | `true` | Enables Redis rate limiting |
+| `RATE_LIMIT_ENABLED` | `true` | Enables distributed Redis Lua rate limiting (`X-RateLimit-*` + `429`) |
+| `RATE_LIMIT_DEFAULT_RPM` | `3000` | Per-actor requests/min ceiling for core API routes |
+| `RATE_LIMIT_LOCATION_RPM` | `3000` | Per-actor requests/min ceiling for rider GPS pings |
+| `RATE_LIMIT_SUPPORT_RPM` | `300` | Per-actor requests/min ceiling for `/api/support/*` |
+| `RATE_LIMIT_AUTH_RPM` | `600` | Per-actor/IP requests/min ceiling for `/api/auth/*` |
+
+### Cloud Deployment Checklist (Render / Railway / Fly.io / Docker)
+```bash
+docker build -t tomato-live:latest .
+docker run -p 8080:8080 \
+  -e DATABASE_URL="jdbc:postgresql://<pg-host>:5432/tomato_live" \
+  -e DATABASE_USER="tomato" \
+  -e DATABASE_PASSWORD="<password>" \
+  -e REDIS_HOST="<redis-host>" \
+  -e REDIS_PORT="6379" \
+  -e ENABLE_EVAL_HOOKS="true" \
+  -e PAYMENT_WEBHOOK_SECRET="whsec_aiopen_r2_test" \
+  tomato-live:latest
+```
 
 ---
 

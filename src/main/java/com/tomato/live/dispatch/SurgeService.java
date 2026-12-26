@@ -51,7 +51,7 @@ public class SurgeService {
         );
         int demand = demandCount != null ? demandCount : 0;
 
-        int supply = locationService.findNearestOnlineRiders(lat, lng, 5.0, 100).size();
+        int supply = locationService.findNearestOnlineRiders(lat, lng, 5.0, 500).size();
         double ratio = (supply == 0) ? (demand > 0 ? 5.0 : 0.0) : ((double) demand / supply);
 
         double rawMult = 1.0;

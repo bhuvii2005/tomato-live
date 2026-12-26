@@ -19,6 +19,9 @@ spring:
       hibernate:
         jdbc:
           time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -28,6 +31,8 @@ spring:
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
       timeout: 3000ms
+      repositories:
+        enabled: false
   jackson:
     property-naming-strategy: SNAKE_CASE
     default-property-inclusion: non_null
@@ -64,10 +69,10 @@ app:
     batch-min-cosine-similarity: 0.7
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
-    default-requests-per-minute: ${RATE_LIMIT_DEFAULT_RPM:600}
-    location-requests-per-minute: ${RATE_LIMIT_LOCATION_RPM:1200}
-    support-requests-per-minute: ${RATE_LIMIT_SUPPORT_RPM:60}
-    auth-requests-per-minute: ${RATE_LIMIT_AUTH_RPM:120}
+    default-requests-per-minute: ${RATE_LIMIT_DEFAULT_RPM:3000}
+    location-requests-per-minute: ${RATE_LIMIT_LOCATION_RPM:3000}
+    support-requests-per-minute: ${RATE_LIMIT_SUPPORT_RPM:300}
+    auth-requests-per-minute: ${RATE_LIMIT_AUTH_RPM:600}
   ai:
     gemini-api-key: ${GEMINI_API_KEY:}
     gemini-model: ${GEMINI_MODEL:gemini-2.5-flash}

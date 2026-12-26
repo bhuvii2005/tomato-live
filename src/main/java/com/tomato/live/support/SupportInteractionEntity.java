@@ -1,16 +1,15 @@
 package com.tomato.live.support;
 
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Id;
-import jakarta.persistence.Table;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "support_interactions")
-public class SupportInteractionEntity {
+public class SupportInteractionEntity implements Persistable<UUID> {
 
     @Id
     private UUID id;
@@ -45,6 +44,9 @@ public class SupportInteractionEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Transient
+    private boolean isNewEntity = true;
+
     public SupportInteractionEntity() {}
 
     public UUID getId() { return id; }
@@ -69,4 +71,12 @@ public class SupportInteractionEntity {
     public void setToolsCalledJson(String toolsCalledJson) { this.toolsCalledJson = toolsCalledJson; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
+
+    @Override
+    @JsonIgnore
+    public boolean isNew() { return isNewEntity; }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() { this.isNewEntity = false; }
 }

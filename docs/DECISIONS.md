@@ -14,7 +14,7 @@ This document captures **why** each major architectural and engineering decision
 - **Context:** Under 100 riders and 300 orders in 2 minutes, multiple riders or parallel workers may race on the same order or the same rider's capacity.
 - **Decision:** Enforce invariants with **three layers of defense**:
   1. Partial unique index `uq_offers_one_pending_per_order` (`WHERE status = 'PENDING'`) ensures at most one active offer per order.
-  2. Pessimistic row locks (`SELECT ... FOR UPDATE`) in deterministic lock order (`dispatch_offers -> orders -> riders`) inside a single ACID transaction on offer accept and offer expiry.
+  2. Pessimistic row locks (`SELECT ... FOR UPDATE`) in deterministic global lock order (`orders (UUID-sorted) -> dispatch_offers -> riders`) inside a single ACID transaction across offer acceptance, order cancellation/delivery, and offer creation.
   3. Partial unique index `uq_offers_one_accepted_per_order` (`WHERE status = 'ACCEPTED'`) plus `CHECK (active_orders_count >= 0 AND active_orders_count <= capacity)` on `riders`.
 - **Alternatives Considered:** Redis distributed locks (Redlock) alone. Rejected as sole guard because Redis locks can expire during GC pauses and do not provide ACID guarantees with order/rider state mutations.
 - **Walkthrough Talking Point:** "Even if a bug bypassed application locking, PostgreSQL physically refuses to commit two `ACCEPTED` offers for one order or increment a rider's load past `capacity`."

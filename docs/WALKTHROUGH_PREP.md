@@ -13,9 +13,9 @@ Direct, concise answers with exact code & SQL pointers for the evaluation walkth
    - Plus a short Redis per-order dispatch lock (`lock:dispatch:order:<id>`) in `DispatchWorker.dispatchOrder`.
    - Result: Two riders cannot even hold competing `PENDING` offers for the same order simultaneously.
 2. **Layer 2 — Atomic Transaction + Deterministic Row Lock Order (`OfferAcceptService.acceptOffer`):**
-   - Locks rows via `SELECT ... FOR UPDATE` in strict global order: **`dispatch_offers` → `orders` → `riders`**.
+   - Locks rows via `SELECT ... FOR UPDATE` in strict global order: **`orders` (UUID-sorted when linking a batch partner) → `dispatch_offers` → `riders`**.
    - Re-checks `offer.status == PENDING`, `offer.expires_at > NOW()`, `order.rider_id IS NULL`, `order.status == READY`, and `rider.active_orders_count < rider.capacity`.
-   - Because every mutating path (`OfferAcceptService`, `OrderService`, `DispatchWorker`) respects the exact same partial order (`dispatch_offers < orders < riders`), **deadlocks are impossible**.
+   - Because every mutating path (`OfferAcceptService`, `OrderService`, `DispatchWorker`) respects the exact same partial order (`orders < dispatch_offers < riders`), **deadlocks are impossible** — even when a batched offer links `batch_group_id` onto a partner order while that partner order is completing or cancelling concurrently.
    - Concurrent accepts on the same order serialize on the `orders` row lock (2nd sees `rider_id != null` → `409 ORDER_ALREADY_ASSIGNED`).
    - Concurrent accepts by the same rider serialize on the `riders` row lock (extra accept sees `active_orders_count >= capacity` → `409 RIDER_CAPACITY_EXCEEDED`).
 3. **Layer 3 — Hard Database Constraints (Last Line of Defense in `V1__initial_schema.sql`):**

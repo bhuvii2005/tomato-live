@@ -105,7 +105,11 @@ public class OrderService {
                 if (req.dropoff() != null) {
                     dropLat = req.dropoff().lat();
                     dropLng = req.dropoff().lng();
-                } else if (req.dropoffLat() != null && req.dropoffLng() != null) {
+                } else if (req.dropoffLat() != null || req.dropoffLng() != null) {
+                    if (req.dropoffLat() == null || req.dropoffLng() == null) {
+                        throw new ApiException(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
+                                "Both dropoff_lat and dropoff_lng must be provided together");
+                    }
                     dropLat = req.dropoffLat();
                     dropLng = req.dropoffLng();
                 } else {

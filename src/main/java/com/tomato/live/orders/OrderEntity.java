@@ -1,13 +1,15 @@
 package com.tomato.live.orders;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "orders")
-public class OrderEntity {
+public class OrderEntity implements Persistable<UUID> {
 
     @Id
     private UUID id;
@@ -83,6 +85,9 @@ public class OrderEntity {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Transient
+    private boolean isNewEntity = true;
+
     public OrderEntity() {}
 
     public UUID getId() { return id; }
@@ -133,4 +138,12 @@ public class OrderEntity {
     public void setCancelledAt(Instant cancelledAt) { this.cancelledAt = cancelledAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    @Override
+    @JsonIgnore
+    public boolean isNew() { return isNewEntity; }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() { this.isNewEntity = false; }
 }

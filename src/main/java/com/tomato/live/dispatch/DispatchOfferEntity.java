@@ -1,12 +1,14 @@
 package com.tomato.live.dispatch;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "dispatch_offers")
-public class DispatchOfferEntity {
+public class DispatchOfferEntity implements Persistable<UUID> {
 
     @Id
     private UUID id;
@@ -39,6 +41,9 @@ public class DispatchOfferEntity {
     @Column(name = "responded_at")
     private Instant respondedAt;
 
+    @Transient
+    private boolean isNewEntity = true;
+
     public DispatchOfferEntity() {}
 
     public UUID getId() { return id; }
@@ -61,4 +66,12 @@ public class DispatchOfferEntity {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getRespondedAt() { return respondedAt; }
     public void setRespondedAt(Instant respondedAt) { this.respondedAt = respondedAt; }
+
+    @Override
+    @JsonIgnore
+    public boolean isNew() { return isNewEntity; }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() { this.isNewEntity = false; }
 }

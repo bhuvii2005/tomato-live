@@ -95,7 +95,10 @@ public class RiderLocationService {
         if (lastResult instanceof Collection<?> activeOrderIds) {
             for (Object rawOrderId : activeOrderIds) {
                 try {
-                    UUID orderId = UUID.fromString(String.valueOf(rawOrderId));
+                    String orderIdStr = (rawOrderId instanceof byte[] bytes)
+                            ? new String(bytes, StandardCharsets.UTF_8)
+                            : String.valueOf(rawOrderId);
+                    UUID orderId = UUID.fromString(orderIdStr);
                     trackingPublisher.publishLocationUpdate(orderId, riderId, lat, lng, speedKmh, req.heading(), now);
                     notified++;
                 } catch (Exception e) {
@@ -138,12 +141,13 @@ public class RiderLocationService {
      * live 60s TTL heartbeat key so riders silent for >60s are skipped immediately.
      */
     public List<LocationDtos.NearbyRider> findNearestOnlineRiders(double lat, double lng, double radiusKm, int limit) {
+        int geoFetchLimit = Math.max(limit * 2, 250);
         Circle area = new Circle(new Point(lng, lat), new Distance(radiusKm, Metrics.KILOMETERS));
         RedisGeoCommands.GeoRadiusCommandArgs args = RedisGeoCommands.GeoRadiusCommandArgs
                 .newGeoRadiusArgs()
                 .includeDistance()
                 .sortAscending()
-                .limit(limit);
+                .limit(geoFetchLimit);
 
         GeoResults<RedisGeoCommands.GeoLocation<String>> geoResults =
                 redisTemplate.opsForGeo().radius(LocationRedisKeys.RIDERS_GEO, area, args);
@@ -164,8 +168,9 @@ public class RiderLocationService {
         });
 
         List<LocationDtos.NearbyRider> onlineRiders = new ArrayList<>();
-        for (int i = 0; i < candidates.size(); i++) {
-            boolean online = i < onlineFlags.size() && Boolean.TRUE.equals(onlineFlags.get(i));
+        for (int i = 0; i < candidates.size() && onlineRiders.size() < limit; i++) {
+            Object flag = i < onlineFlags.size() ? onlineFlags.get(i) : null;
+            boolean online = Boolean.TRUE.equals(flag) || (flag instanceof Number n && n.longValue() > 0);
             if (!online) continue;
             var content = candidates.get(i);
             try {

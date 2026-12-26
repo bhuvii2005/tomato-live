@@ -1,12 +1,14 @@
 package com.tomato.live.auth;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
+import org.springframework.data.domain.Persistable;
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
 @Table(name = "riders")
-public class RiderEntity {
+public class RiderEntity implements Persistable<UUID> {
 
     @Id
     private UUID id;
@@ -28,6 +30,9 @@ public class RiderEntity {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Transient
+    private boolean isNewEntity = true;
 
     public RiderEntity() {}
 
@@ -55,4 +60,12 @@ public class RiderEntity {
     public void setLastSeenAt(Instant lastSeenAt) { this.lastSeenAt = lastSeenAt; }
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    @Override
+    @JsonIgnore
+    public boolean isNew() { return isNewEntity; }
+
+    @PostLoad
+    @PostPersist
+    void markNotNew() { this.isNewEntity = false; }
 }

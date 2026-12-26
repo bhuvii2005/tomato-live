@@ -24,7 +24,7 @@ public class PaymentWebhookController {
     public ResponseEntity<Map<String, Object>> handleWebhook(
             @Parameter(description = "Signature header formatted as t=<unix seconds>,v1=<hex HMAC-SHA256>")
             @RequestHeader(value = "X-Signature", required = false) String signature,
-            @RequestBody byte[] rawBody) {
-        return ResponseEntity.ok(webhookService.processWebhook(signature, rawBody));
+            @RequestBody(required = false) byte[] rawBody) {
+        return ResponseEntity.ok(webhookService.processWebhook(signature, rawBody != null ? rawBody : new byte[0]));
     }
 }

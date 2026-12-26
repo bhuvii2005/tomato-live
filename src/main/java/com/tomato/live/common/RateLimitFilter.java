@@ -32,6 +32,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
             "local current = redis.call('INCR', KEYS[1]) " +
                     "if current == 1 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])) end " +
                     "local ttl = redis.call('TTL', KEYS[1]) " +
+                    "if ttl < 0 then redis.call('EXPIRE', KEYS[1], tonumber(ARGV[1])); ttl = tonumber(ARGV[1]) end " +
                     "return {current, ttl}",
             List.class
     );
@@ -52,11 +53,15 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (!properties.getRateLimit().isEnabled()) return true;
         String path = request.getRequestURI();
-        return path.startsWith("/health")
+        return path.equals("/error")
+                || path.startsWith("/health")
                 || path.startsWith("/actuator")
                 || path.startsWith("/docs")
                 || path.startsWith("/api-docs")
+                || path.startsWith("/v3/api-docs")
+                || path.equals("/swagger-ui.html")
                 || path.startsWith("/swagger-ui")
+                || path.startsWith("/webjars")
                 || path.startsWith("/api/eval/")
                 || path.equals("/api/payments/webhook");
     }

@@ -1,5 +1,6 @@
 package com.tomato.live.eval;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.tomato.live.auth.*;
 import com.tomato.live.common.ApiException;
 import com.tomato.live.config.AppProperties;
@@ -11,6 +12,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.data.geo.Point;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -59,16 +61,16 @@ public class EvalActorsController {
     }
 
     public record NearPoint(
-            @DecimalMin("-90.0") @DecimalMax("90.0") double lat,
-            @DecimalMin("-180.0") @DecimalMax("180.0") double lng
+            @NotNull @DecimalMin("-90.0") @DecimalMax("90.0") @JsonAlias({"latitude"}) Double lat,
+            @NotNull @DecimalMin("-180.0") @DecimalMax("180.0") @JsonAlias({"lon", "longitude"}) Double lng
     ) {}
 
     public record EvalActorsRequest(
-            @Min(0) @Max(500) Integer riders,
-            @Min(0) @Max(500) Integer restaurants,
-            @Min(0) @Max(500) Integer customers,
+            @Min(0) @Max(5000) Integer riders,
+            @Min(0) @Max(5000) Integer restaurants,
+            @Min(0) @Max(5000) Integer customers,
             @Valid NearPoint near,
-            @Min(1) @Max(20) Integer riderCapacity
+            @Min(1) @Max(50) @JsonAlias({"riderCapacity", "capacity"}) Integer riderCapacity
     ) {}
 
     public record RiderActor(UUID id, String token, int capacity) {}
@@ -83,11 +85,12 @@ public class EvalActorsController {
     @PostMapping("/actors")
     @Transactional
     @Operation(summary = "Bulk-create riders, restaurants, and customers near a coordinate with JWT tokens")
-    public ResponseEntity<EvalActorsResponse> createActors(@Valid @RequestBody EvalActorsRequest req) {
+    public ResponseEntity<EvalActorsResponse> createActors(@Valid @RequestBody(required = false) EvalActorsRequest rawReq) {
         if (!properties.getEval().isEnabled()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "EVAL_HOOKS_DISABLED", "Eval hooks are disabled on this deployment");
         }
 
+        EvalActorsRequest req = rawReq != null ? rawReq : new EvalActorsRequest(0, 0, 0, null, 2);
         int riderCount = req.riders() != null ? req.riders() : 0;
         int restaurantCount = req.restaurants() != null ? req.restaurants() : 0;
         int customerCount = req.customers() != null ? req.customers() : 0;

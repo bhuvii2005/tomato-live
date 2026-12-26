@@ -97,10 +97,10 @@ public class AppProperties {
 
     public static class RateLimit {
         private boolean enabled = true;
-        private int defaultRequestsPerMinute = 600;
-        private int locationRequestsPerMinute = 1200;
-        private int supportRequestsPerMinute = 60;
-        private int authRequestsPerMinute = 120;
+        private int defaultRequestsPerMinute = 3000;
+        private int locationRequestsPerMinute = 3000;
+        private int supportRequestsPerMinute = 300;
+        private int authRequestsPerMinute = 600;
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }

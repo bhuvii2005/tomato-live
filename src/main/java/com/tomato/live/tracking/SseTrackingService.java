@@ -40,6 +40,7 @@ public class SseTrackingService {
 
     private final Map<UUID, CopyOnWriteArrayList<SseEmitter>> emittersByOrder = new ConcurrentHashMap<>();
     private final Map<UUID, MessageListener> listenersByOrder = new ConcurrentHashMap<>();
+    private final Object subscriptionLock = new Object();
 
     public SseTrackingService(OrderRepository orderRepository,
                               OrderService orderService,
@@ -91,22 +92,32 @@ public class SseTrackingService {
         }
 
         registerEmitter(orderId, emitter);
+
+        // Re-check terminal state in case order completed in the narrow window before Pub/Sub registration
+        orderRepository.findById(orderId).ifPresent(latest -> {
+            if (latest.getStatus().isTerminal()) {
+                emitter.complete();
+                removeEmitter(orderId, emitter);
+            }
+        });
         return emitter;
     }
 
     private void registerEmitter(UUID orderId, SseEmitter emitter) {
-        CopyOnWriteArrayList<SseEmitter> list = emittersByOrder.computeIfAbsent(orderId, k -> new CopyOnWriteArrayList<>());
-        list.add(emitter);
+        synchronized (subscriptionLock) {
+            CopyOnWriteArrayList<SseEmitter> list = emittersByOrder.computeIfAbsent(orderId, k -> new CopyOnWriteArrayList<>());
+            list.add(emitter);
 
-        // Ref-counted Redis Pub/Sub subscription per order
-        listenersByOrder.computeIfAbsent(orderId, id -> {
-            MessageListener listener = (Message message, byte[] pattern) -> {
-                String json = new String(message.getBody(), StandardCharsets.UTF_8);
-                broadcast(id, json);
-            };
-            listenerContainer.addMessageListener(listener, new ChannelTopic(TrackingEventPublisher.channelForOrder(id)));
-            return listener;
-        });
+            // Ref-counted Redis Pub/Sub subscription per order
+            listenersByOrder.computeIfAbsent(orderId, id -> {
+                MessageListener listener = (Message message, byte[] pattern) -> {
+                    String json = new String(message.getBody(), StandardCharsets.UTF_8);
+                    broadcast(id, json);
+                };
+                listenerContainer.addMessageListener(listener, new ChannelTopic(TrackingEventPublisher.channelForOrder(id)));
+                return listener;
+            });
+        }
 
         Runnable cleanup = () -> removeEmitter(orderId, emitter);
         emitter.onCompletion(cleanup);
@@ -146,14 +157,16 @@ public class SseTrackingService {
     }
 
     private void removeEmitter(UUID orderId, SseEmitter emitter) {
-        CopyOnWriteArrayList<SseEmitter> list = emittersByOrder.get(orderId);
-        if (list != null) {
-            list.remove(emitter);
-            if (list.isEmpty()) {
-                emittersByOrder.remove(orderId, list);
-                MessageListener listener = listenersByOrder.remove(orderId);
-                if (listener != null) {
-                    listenerContainer.removeMessageListener(listener);
+        synchronized (subscriptionLock) {
+            CopyOnWriteArrayList<SseEmitter> list = emittersByOrder.get(orderId);
+            if (list != null) {
+                list.remove(emitter);
+                if (list.isEmpty()) {
+                    emittersByOrder.remove(orderId, list);
+                    MessageListener listener = listenersByOrder.remove(orderId);
+                    if (listener != null) {
+                        listenerContainer.removeMessageListener(listener);
+                    }
                 }
             }
         }

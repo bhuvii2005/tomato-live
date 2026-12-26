@@ -24,7 +24,7 @@ import java.util.*;
 /**
  * Concurrency-critical offer lifecycle service.
  * Enforces strict global lock ordering everywhere:
- *   dispatch_offers -> orders -> riders
+ *   orders (UUID-sorted) -> dispatch_offers -> riders
  * Guarantees zero double assignment, zero capacity overflow, and zero deadlocks.
  */
 @Service
@@ -84,9 +84,9 @@ public class OfferAcceptService {
     }
 
     /**
-     * Atomically accepts a dispatch offer using pessimistic row locks in strict order:
-     *   1. Lock dispatch_offers row (FOR UPDATE)
-     *   2. Lock orders row (FOR UPDATE)
+     * Atomically accepts a dispatch offer using pessimistic row locks in strict global order:
+     *   1. Lock orders row(s) (FOR UPDATE, UUID-sorted when linking a batch partner)
+     *   2. Lock dispatch_offers row (FOR UPDATE)
      *   3. Lock riders row (FOR UPDATE)
      * Uses TransactionTemplate so a late-expiry transition (PENDING -> EXPIRED) commits cleanly
      * BEFORE returning 409 OFFER_EXPIRED to the client.
@@ -94,12 +94,51 @@ public class OfferAcceptService {
     public Map<String, Object> acceptOffer(AuthenticatedUser actor, UUID riderId, UUID offerId) {
         enforceRiderAccess(actor, riderId);
 
+        DispatchOfferEntity preOffer = offerRepository.findById(offerId).orElse(null);
+        if (preOffer == null) {
+            throw new ApiException(HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND",
+                    "Dispatch offer not found: " + offerId);
+        }
+        if (!preOffer.getRiderId().equals(riderId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN",
+                    "Offer does not belong to rider " + riderId);
+        }
+
+        UUID targetOrderId = preOffer.getOrderId();
+        UUID candidatePartnerId = null;
+        if (preOffer.isBatched()) {
+            List<OrderEntity> existingActive = orderRepository.findByRiderIdAndStatusIn(
+                    riderId, List.of(OrderStatus.READY, OrderStatus.PICKED_UP));
+            for (OrderEntity existing : existingActive) {
+                if (!existing.getId().equals(targetOrderId)) {
+                    candidatePartnerId = existing.getId();
+                    break;
+                }
+            }
+        }
+        final UUID partnerOrderId = candidatePartnerId;
+
         AcceptOutcome outcome;
         try {
             outcome = transactionTemplate.execute(tx -> {
                 Instant now = Instant.now();
 
-                // 1. Lock offer row
+                // 1. Lock order row(s) in deterministic UUID ascending order
+                OrderEntity order;
+                OrderEntity partnerOrder = null;
+                if (partnerOrderId != null) {
+                    if (targetOrderId.toString().compareTo(partnerOrderId.toString()) <= 0) {
+                        order = orderRepository.findByIdForUpdate(targetOrderId).orElse(null);
+                        partnerOrder = orderRepository.findByIdForUpdate(partnerOrderId).orElse(null);
+                    } else {
+                        partnerOrder = orderRepository.findByIdForUpdate(partnerOrderId).orElse(null);
+                        order = orderRepository.findByIdForUpdate(targetOrderId).orElse(null);
+                    }
+                } else {
+                    order = orderRepository.findByIdForUpdate(targetOrderId).orElse(null);
+                }
+
+                // 2. Lock offer row
                 DispatchOfferEntity offer = offerRepository.findByIdForUpdate(offerId).orElse(null);
                 if (offer == null) {
                     return new AcceptOutcome.Rejected(HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND",
@@ -132,8 +171,6 @@ public class OfferAcceptService {
                     return new AcceptOutcome.ExpiredLate(offer.getOrderId(), offer.getId());
                 }
 
-                // 2. Lock order row
-                OrderEntity order = orderRepository.findByIdForUpdate(offer.getOrderId()).orElse(null);
                 if (order == null) {
                     return new AcceptOutcome.Rejected(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND",
                             "Order not found for offer", null);
@@ -179,19 +216,16 @@ public class OfferAcceptService {
                         order.getId(), offer.getId()
                 );
 
-                // Link batch group if this was a batched route offer
-                if (offer.isBatched()) {
-                    List<OrderEntity> existingActive = orderRepository.findByRiderIdAndStatusIn(
-                            riderId, List.of(OrderStatus.READY, OrderStatus.PICKED_UP));
-                    if (!existingActive.isEmpty()) {
-                        OrderEntity partner = existingActive.get(0);
-                        UUID groupId = partner.getBatchGroupId() != null ? partner.getBatchGroupId() : UUID.randomUUID();
-                        if (partner.getBatchGroupId() == null) {
-                            partner.setBatchGroupId(groupId);
-                            orderRepository.save(partner);
-                        }
-                        order.setBatchGroupId(groupId);
+                // Link batch group on already-locked partner order if this was a batched route offer
+                if (offer.isBatched() && partnerOrder != null
+                        && riderId.equals(partnerOrder.getRiderId())
+                        && (partnerOrder.getStatus() == OrderStatus.READY || partnerOrder.getStatus() == OrderStatus.PICKED_UP)) {
+                    UUID groupId = partnerOrder.getBatchGroupId() != null ? partnerOrder.getBatchGroupId() : UUID.randomUUID();
+                    if (partnerOrder.getBatchGroupId() == null) {
+                        partnerOrder.setBatchGroupId(groupId);
+                        orderRepository.save(partnerOrder);
                     }
+                    order.setBatchGroupId(groupId);
                 }
 
                 order.setRiderId(riderId);

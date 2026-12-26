@@ -7,7 +7,7 @@ services:
       POSTGRES_USER: tomato
       POSTGRES_PASSWORD: tomato_dev_password
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - tomato_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     container_name: tomato-live-redis
     command: ["redis-server", "--appendonly", "yes"]
     ports:
-      - "6379:6379"
+      - "${REDIS_HOST_PORT:-6379}:6379"
     volumes:
       - tomato_redisdata:/data
     healthcheck:
