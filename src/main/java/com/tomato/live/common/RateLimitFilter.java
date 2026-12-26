@@ -53,7 +53,8 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected boolean shouldNotFilter(HttpServletRequest request) {
         if (!properties.getRateLimit().isEnabled()) return true;
         String path = request.getRequestURI();
-        return path.equals("/error")
+        return path.equals("/")
+                || path.equals("/error")
                 || path.startsWith("/health")
                 || path.startsWith("/actuator")
                 || path.startsWith("/docs")

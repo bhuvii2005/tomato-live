@@ -48,6 +48,7 @@ springdoc:
 
 app:
   mode: ${APP_MODE:all} # all | api | worker
+  seed-demo-accounts: ${SEED_DEMO_ACCOUNTS:true}
   jwt:
     secret: ${JWT_SECRET:tomato-live-super-secret-jwt-key-change-in-production-256bit}
     expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}

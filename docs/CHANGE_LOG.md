@@ -246,3 +246,19 @@ Every implementation phase is logged below with **what changed**, **why it was d
   - `1,800` GPS pings ingested, `68` live SSE events streamed, `20` orders route-batched live
   - **Dispatch latency:** `p50 = 3200 ms`, `p95 = 4972 ms` (within 1 rider 5s poll cycle)
   - **`0` double assignments, `0` capacity violations, `0` HTTP errors, `0` server `WARN`/`ERROR` logs**
+
+---
+
+## Phase 10 — Submission Checklist Readiness (Docs, Cloud Env Normalization, Demo Logins & Incognito Root Redirect)
+**Status:** Completed
+
+### What Changed
+1. Created top-level `ARCHITECTURE.md` (Mermaid system diagram, PostgreSQL ER & invariants, Redis data model, state machine, concurrency proof, and trade-offs table) to satisfy the submission repository checklist.
+2. Created top-level `.env.example` with annotated local/cloud variables and zero secrets.
+3. Added `config/CloudEnvNormalizer.java` + `META-INF/spring.factories` (`EnvironmentPostProcessor`) to automatically convert standard cloud `DATABASE_URL` (`postgresql://...`) into JDBC properties and map `REDIS_URL` (`redis://` / TLS `rediss://`) into `spring.data.redis.url`.
+4. Added `common/RootController.java` (`GET /` → `302 /docs`) and whitelisted `/` in `SecurityConfig` and `RateLimitFilter` so opening the live URL in an incognito browser loads Swagger UI directly instead of `401`.
+5. Added `auth/DemoAccountSeeder.java` to idempotently seed 4 documented test accounts (`customer@tomato.live`, `restaurant@tomato.live`, `rider@tomato.live`, `admin@tomato.live` / `Password123!`, with demo rider kept offline in Redis GEO so dispatch tests are unaffected).
+6. Updated `README.md` with explicit **Feature Status**, **Test Logins**, **`.env.example`**, **Cloud Deployment**, and **AI Usage Log** sections.
+
+### Why It Was Done
+- Directly satisfies every pre-submission check (root `README.md`, root `ARCHITECTURE.md`, `.env.example`, test logins, feature status, AI usage log, incognito-accessible live URL, and zero-friction cloud deployment on Railway/Render/Fly.io/Neon/Upstash).

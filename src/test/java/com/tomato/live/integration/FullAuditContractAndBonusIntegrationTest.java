@@ -81,6 +81,18 @@ class FullAuditContractAndBonusIntegrationTest {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
+    @org.junit.jupiter.api.BeforeEach
+    void isolateGeoIndex() {
+        // Clear any leftover online riders from rapid back-to-back test runs so geo clusters stay isolated
+        Set<String> prevRiders = redisTemplate.opsForZSet().range(LocationRedisKeys.RIDERS_HEARTBEAT, 0, -1);
+        if (prevRiders != null && !prevRiders.isEmpty()) {
+            for (String r : prevRiders) {
+                redisTemplate.delete(LocationRedisKeys.riderOnline(r));
+            }
+        }
+        redisTemplate.delete(List.of(LocationRedisKeys.RIDERS_GEO, LocationRedisKeys.RIDERS_HEARTBEAT));
+    }
+
     @AfterEach
     void restoreDefaults() {
         appProperties.getEval().setEnabled(true);
@@ -97,6 +109,15 @@ class FullAuditContractAndBonusIntegrationTest {
         assertEquals("ok", healthBody.path("status").asText());
         assertEquals("ok", healthBody.path("postgres").asText());
         assertEquals("ok", healthBody.path("redis").asText());
+
+        HttpResponse<String> root = sendJson("GET", "/", null, null, null);
+        assertEquals(200, root.statusCode(), "Root / should redirect cleanly to /docs Swagger UI");
+        assertTrue(root.body().contains("swagger-ui"), "Root redirect should serve Swagger UI HTML");
+
+        HttpResponse<String> demoLogin = sendJson("POST", "/api/auth/login", null,
+                "{\"email\":\"customer@tomato.live\",\"password\":\"Password123!\"}", null);
+        assertEquals(200, demoLogin.statusCode(), "Seeded demo login must succeed out of the box");
+        assertFalse(objectMapper.readTree(demoLogin.body()).path("token").asText().isBlank());
 
         HttpResponse<String> docs = sendJson("GET", "/docs", null, null, null);
         assertEquals(200, docs.statusCode(), "Swagger UI at /docs must load with 200 after redirect");
