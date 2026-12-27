@@ -2,26 +2,34 @@ package com.tomato.live.dispatch;
 
 import com.tomato.live.common.GeoUtils;
 import com.tomato.live.locations.RiderLocationService;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Bonus Feature: Surge-Aware Assignment & Dynamic Zone Pricing.
  * Computes live demand (unassigned READY orders) vs. supply (available nearby online riders)
- * per ~5 km spatial grid cell and caches surge multipliers in Redis.
+ * per ~5 km spatial grid cell, pipelines Redis updates, and caches zone snapshots briefly
+ * in memory to avoid redundant WAN round-trips during order bursts.
  */
 @Service
 public class SurgeService {
 
+    private static final long CACHE_TTL_MS = 3000L;
+
     private final StringRedisTemplate redisTemplate;
     private final JdbcTemplate jdbcTemplate;
     private final RiderLocationService locationService;
+    private final ConcurrentHashMap<String, CachedSurge> zoneCache = new ConcurrentHashMap<>();
+
+    private record CachedSurge(ZoneSurgeInfo info, long expiresAtMs) {}
 
     public SurgeService(StringRedisTemplate redisTemplate,
                         JdbcTemplate jdbcTemplate,
@@ -39,6 +47,16 @@ public class SurgeService {
             BigDecimal surgeMultiplier,
             boolean surging
     ) {}
+
+    public ZoneSurgeInfo evaluateZoneCached(double lat, double lng) {
+        String zone = GeoUtils.surgeZoneKey(lat, lng);
+        long now = System.currentTimeMillis();
+        CachedSurge cached = zoneCache.get(zone);
+        if (cached != null && cached.expiresAtMs() > now) {
+            return cached.info();
+        }
+        return evaluateZone(lat, lng);
+    }
 
     public ZoneSurgeInfo evaluateZone(double lat, double lng) {
         String zone = GeoUtils.surgeZoneKey(lat, lng);
@@ -59,19 +77,30 @@ public class SurgeService {
             rawMult = Math.min(2.5, 1.0 + 0.25 * (ratio - 1.5));
         }
         BigDecimal multiplier = BigDecimal.valueOf(rawMult).setScale(2, RoundingMode.HALF_UP);
+        double roundedRatio = Math.round(ratio * 100.0) / 100.0;
 
+        // Single pipelined Redis RTT instead of 3 sequential commands
         try {
-            redisTemplate.opsForValue().set("surge:multiplier:" + zone, multiplier.toPlainString(), Duration.ofSeconds(60));
-            redisTemplate.opsForHash().putAll("surge:zone:" + zone, Map.of(
-                    "demand", String.valueOf(demand),
-                    "supply", String.valueOf(supply),
-                    "ratio", String.valueOf(Math.round(ratio * 100.0) / 100.0),
-                    "multiplier", multiplier.toPlainString()
-            ));
-            redisTemplate.expire("surge:zone:" + zone, Duration.ofMinutes(5));
+            byte[] multKey = ("surge:multiplier:" + zone).getBytes(StandardCharsets.UTF_8);
+            byte[] zoneKey = ("surge:zone:" + zone).getBytes(StandardCharsets.UTF_8);
+            byte[] multVal = multiplier.toPlainString().getBytes(StandardCharsets.UTF_8);
+            Map<byte[], byte[]> hash = Map.of(
+                    "demand".getBytes(StandardCharsets.UTF_8), String.valueOf(demand).getBytes(StandardCharsets.UTF_8),
+                    "supply".getBytes(StandardCharsets.UTF_8), String.valueOf(supply).getBytes(StandardCharsets.UTF_8),
+                    "ratio".getBytes(StandardCharsets.UTF_8), String.valueOf(roundedRatio).getBytes(StandardCharsets.UTF_8),
+                    "multiplier".getBytes(StandardCharsets.UTF_8), multVal
+            );
+            redisTemplate.executePipelined((RedisCallback<Object>) conn -> {
+                conn.stringCommands().setEx(multKey, 60, multVal);
+                conn.hashCommands().hMSet(zoneKey, hash);
+                conn.keyCommands().expire(zoneKey, 300);
+                return null;
+            });
         } catch (Exception ignored) {}
 
-        return new ZoneSurgeInfo(zone, demand, supply, Math.round(ratio * 100.0) / 100.0, multiplier, rawMult > 1.0);
+        ZoneSurgeInfo info = new ZoneSurgeInfo(zone, demand, supply, roundedRatio, multiplier, rawMult > 1.0);
+        zoneCache.put(zone, new CachedSurge(info, System.currentTimeMillis() + CACHE_TTL_MS));
+        return info;
     }
 
     public List<Map<String, Object>> listActiveSurgeZones() {

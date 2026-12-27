@@ -272,3 +272,18 @@ Every implementation phase is logged below with **what changed**, **why it was d
 1. **`Dockerfile`:** Tuned JVM flags to `-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=55.0 -Xss256k` so total JVM RSS (heap + metaspace + thread stacks) stays safely under 512 MB on free cloud tiers without OOMKills.
 2. **`application.yml`:** Lowered default `DB_POOL_SIZE` to `15` (`minimum-idle: 2`) to fit free managed Postgres connection caps (Neon/Render/Supabase) and raised Redis command timeout to `5000ms` for cloud WAN resilience.
 3. **`DispatchWorker.java`:** Increased `XREADGROUP BLOCK` from `250ms` to `1500ms` (cuts idle cloud Redis round-trips 6× with zero added dispatch latency) and called `XDEL` right after `XACK` so `dispatch:orders` stream memory stays bounded near 0 KB on 30 MB free Redis Cloud instances.
+
+---
+
+## Phase 12 — Cross-Cloud WAN Latency & N+1 Query Optimization (Live Render Profiling)
+**Status:** Completed
+
+### What Changed
+1. **Eliminated Batching N+1 SQL Queries (`BatchingScorer.java`, `OrderRepository.java`, `DispatchWorker.java`):** Pre-loads active `READY` orders for all eligible partially-loaded riders in **1 SQL `IN (...)` query** (`findByRiderIdInAndStatus`) before scoring instead of querying Postgres per rider inside the candidate loop.
+2. **Eliminated Redundant Surge WAN Round-Trips (`SurgeService.java`):** Added a 3-second per-zone in-memory cache (`evaluateZoneCached`) for burst dispatch and pipelined all 3 Redis surge writes (`SETEX` + `HMSET` + `EXPIRE`) into a single round-trip.
+3. **Streamlined `DispatchWorker.dispatchOrder`:** Checked active pending offers in memory from `priorOffers` (saving 1 DB RTT), replaced `GET`+`DEL` unlock with a 1-RTT atomic Lua `UNLOCK_SCRIPT`, relied on `uq_offers_one_pending_per_order` inside `tryCreateOfferAtomically` (saving 1 locked DB RTT), and tried up to the top 5 ranked candidates in memory if the #1 rider fills up concurrently instead of sleeping 200ms and restarting.
+4. **Pipelined `OrderEtaCalculator.getRiderLiveLocation`:** Combined `HGETALL rider:meta:<id>` and `EXISTS rider:online:<id>` into 1 Redis pipeline round-trip.
+5. **Bounded Capacity Wake-Up Query (`DispatchQueueService.java`):** Changed `onRiderReleased` to query `findTop5ByStatusAndRiderIdIsNullOrderByReadyAtAsc` (`LIMIT 5`) instead of scanning all waiting orders.
+
+### Why It Was Done
+- Live profiling against Render (0.1 CPU) + Neon Postgres + Redis Cloud showed that 18–45 sequential WAN round-trips per order dispatch created backlog under concurrent order bursts. Reducing dispatch to 4–5 round-trips cuts cloud dispatch latency dramatically while keeping every concurrency invariant intact.

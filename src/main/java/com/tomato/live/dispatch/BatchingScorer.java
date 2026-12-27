@@ -7,7 +7,10 @@ import com.tomato.live.orders.OrderRepository;
 import com.tomato.live.orders.OrderStatus;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -28,11 +31,32 @@ public class BatchingScorer {
 
     public record BatchEvaluation(boolean batchable, UUID partnerOrderId, double scoreAdjustmentKm) {}
 
+    /**
+     * Batch-loads active READY orders for a set of riders in ONE SQL query (eliminates N+1 queries).
+     */
+    public Map<UUID, List<OrderEntity>> loadActiveReadyOrdersByRider(List<UUID> riderIds) {
+        if (riderIds == null || riderIds.isEmpty()) {
+            return Map.of();
+        }
+        List<OrderEntity> orders = orderRepository.findByRiderIdInAndStatus(riderIds, OrderStatus.READY);
+        Map<UUID, List<OrderEntity>> byRider = new HashMap<>();
+        for (OrderEntity o : orders) {
+            if (o.getRiderId() != null) {
+                byRider.computeIfAbsent(o.getRiderId(), k -> new ArrayList<>()).add(o);
+            }
+        }
+        return byRider;
+    }
+
     public BatchEvaluation evaluate(UUID riderId, OrderEntity candidateOrder) {
         List<OrderEntity> activeOrders = orderRepository.findByRiderIdAndStatusIn(
                 riderId, List.of(OrderStatus.READY)
         );
-        if (activeOrders.isEmpty()) {
+        return evaluateWithOrders(activeOrders, candidateOrder);
+    }
+
+    public BatchEvaluation evaluateWithOrders(List<OrderEntity> activeOrders, OrderEntity candidateOrder) {
+        if (activeOrders == null || activeOrders.isEmpty()) {
             return new BatchEvaluation(false, null, 0.0);
         }
 

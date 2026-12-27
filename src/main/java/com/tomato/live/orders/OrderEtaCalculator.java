@@ -6,6 +6,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -28,23 +29,39 @@ public class OrderEtaCalculator {
     public OrderDtos.RiderLiveLocation getRiderLiveLocation(UUID riderId) {
         if (riderId == null) return null;
         String idStr = riderId.toString();
-        Map<Object, Object> entries = redisTemplate.opsForHash().entries(LocationRedisKeys.riderMeta(idStr));
-        if (entries == null || entries.isEmpty()) {
+        byte[] metaKey = LocationRedisKeys.riderMeta(idStr).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] onlineKey = LocationRedisKeys.riderOnline(idStr).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+
+        // Single pipelined Redis RTT for both metadata hash and 60s online TTL check
+        List<Object> pipe = redisTemplate.executePipelined((org.springframework.data.redis.core.RedisCallback<Object>) conn -> {
+            conn.hashCommands().hGetAll(metaKey);
+            conn.keyCommands().exists(onlineKey);
+            return null;
+        });
+        if (pipe == null || pipe.isEmpty() || !(pipe.get(0) instanceof Map<?, ?> rawMap) || rawMap.isEmpty()) {
             return null;
         }
+        Map<String, String> entries = new java.util.HashMap<>();
+        rawMap.forEach((k, v) -> entries.put(decodeRedis(k), decodeRedis(v)));
         try {
-            double lat = Double.parseDouble(String.valueOf(entries.get("lat")));
-            double lng = Double.parseDouble(String.valueOf(entries.get("lng")));
-            Double speed = entries.containsKey("speed_kmh") ? Double.parseDouble(String.valueOf(entries.get("speed_kmh"))) : GeoUtils.DEFAULT_SPEED_KMH;
-            Double heading = entries.containsKey("heading") ? Double.parseDouble(String.valueOf(entries.get("heading"))) : null;
+            double lat = Double.parseDouble(entries.get("lat"));
+            double lng = Double.parseDouble(entries.get("lng"));
+            Double speed = entries.containsKey("speed_kmh") ? Double.parseDouble(entries.get("speed_kmh")) : GeoUtils.DEFAULT_SPEED_KMH;
+            Double heading = entries.containsKey("heading") ? Double.parseDouble(entries.get("heading")) : null;
             Instant updatedAt = entries.containsKey("updated_at")
-                    ? Instant.ofEpochMilli(Long.parseLong(String.valueOf(entries.get("updated_at"))))
+                    ? Instant.ofEpochMilli(Long.parseLong(entries.get("updated_at")))
                     : Instant.now();
-            boolean online = Boolean.TRUE.equals(redisTemplate.hasKey(LocationRedisKeys.riderOnline(idStr)));
+            Object onlineFlag = pipe.size() > 1 ? pipe.get(1) : null;
+            boolean online = Boolean.TRUE.equals(onlineFlag) || (onlineFlag instanceof Number n && n.longValue() > 0);
             return new OrderDtos.RiderLiveLocation(lat, lng, speed, heading, updatedAt, online);
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private String decodeRedis(Object obj) {
+        if (obj instanceof byte[] b) return new String(b, java.nio.charset.StandardCharsets.UTF_8);
+        return String.valueOf(obj);
     }
 
     public EtaSnapshot compute(OrderEntity order) {

@@ -62,13 +62,12 @@ public class DispatchQueueService {
     public void onRiderReleased(OrderDomainEvents.OrderRiderReleasedEvent event) {
         locationService.untrackActiveOrderForRider(event.riderId(), event.orderId());
         // Wake up oldest waiting READY orders so freed rider capacity is utilized within milliseconds
-        List<OrderEntity> waiting = orderRepository.findReadyUnassignedOrders();
-        int woke = 0;
+        List<OrderEntity> waiting = orderRepository.findTop5ByStatusAndRiderIdIsNullOrderByReadyAtAsc(
+                com.tomato.live.orders.OrderStatus.READY
+        );
         for (OrderEntity order : waiting) {
-            if (woke >= 5) break;
             redisTemplate.opsForZSet().remove(RETRY_ORDERS_ZSET, order.getId().toString());
             enqueueDispatch(order.getId(), "capacity_freed");
-            woke++;
         }
     }
 

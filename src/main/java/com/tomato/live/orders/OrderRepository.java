@@ -23,6 +23,10 @@ public interface OrderRepository extends JpaRepository<OrderEntity, UUID> {
 
     List<OrderEntity> findByRiderIdAndStatusIn(UUID riderId, Collection<OrderStatus> statuses);
 
+    List<OrderEntity> findByRiderIdInAndStatus(Collection<UUID> riderIds, OrderStatus status);
+
+    List<OrderEntity> findTop5ByStatusAndRiderIdIsNullOrderByReadyAtAsc(OrderStatus status);
+
     @Query("SELECT o FROM OrderEntity o WHERE o.status = 'READY' AND o.riderId IS NULL ORDER BY o.readyAt ASC")
     List<OrderEntity> findReadyUnassignedOrders();
 }

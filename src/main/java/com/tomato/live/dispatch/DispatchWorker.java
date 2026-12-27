@@ -43,6 +43,11 @@ public class DispatchWorker implements SmartLifecycle {
             List.class
     );
 
+    private static final DefaultRedisScript<Long> UNLOCK_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            Long.class
+    );
+
     private final AppProperties properties;
     private final StringRedisTemplate redisTemplate;
     private final OrderRepository orderRepository;
@@ -219,58 +224,62 @@ public class DispatchWorker implements SmartLifecycle {
             }
 
             Instant now = Instant.now();
-            if (offerRepository.findActivePendingOfferForOrder(orderId, now).isPresent()) {
-                return; // Order already has an active pending offer
-            }
-
-            // Evaluate live surge in the pickup zone (Bonus: Surge-Aware Assignment)
-            SurgeService.ZoneSurgeInfo surge = surgeService.evaluateZone(order.getPickupLat(), order.getPickupLng());
-            List<Double> radii = buildSearchRadii(surge.surging());
-
-            // Exclude riders who already declined/expired on this order
+            // Load prior offers ONCE and check for an active PENDING offer in memory (saves 1 DB RTT)
             List<DispatchOfferEntity> priorOffers = offerRepository.findByOrderIdOrderByCreatedAtAsc(orderId);
             Set<UUID> excludedRiders = new HashSet<>();
             for (DispatchOfferEntity o : priorOffers) {
+                if (o.getStatus() == OfferStatus.PENDING && o.getExpiresAt().isAfter(now)) {
+                    return; // Order already has an active pending offer
+                }
                 if (o.getStatus() == OfferStatus.EXPIRED || o.getStatus() == OfferStatus.DECLINED) {
                     excludedRiders.add(o.getRiderId());
                 }
             }
             int nextAttempt = priorOffers.size() + 1;
 
-            // Search expanding radii for nearest online eligible rider
-            CandidateChoice best = findBestCandidate(order, radii, excludedRiders);
+            // Evaluate zone surge with short 3s in-memory cache (saves 6 WAN RTTs per order during bursts)
+            SurgeService.ZoneSurgeInfo surge = surgeService.evaluateZoneCached(order.getPickupLat(), order.getPickupLng());
+            List<Double> radii = buildSearchRadii(surge.surging());
+
+            // Search expanding radii for ranked online eligible riders (batching loaded in 1 SQL query, zero N+1)
+            List<CandidateChoice> ranked = findRankedCandidates(order, radii, excludedRiders);
 
             // If all nearby riders were excluded on earlier timeouts, allow a clean retry cycle
-            if (best == null && !excludedRiders.isEmpty()) {
-                best = findBestCandidate(order, radii, Set.of());
+            if (ranked.isEmpty() && !excludedRiders.isEmpty()) {
+                ranked = findRankedCandidates(order, radii, Set.of());
             }
 
-            if (best == null) {
+            if (ranked.isEmpty()) {
                 // All riders busy or offline -> schedule delayed retry
                 queueService.scheduleRetry(orderId, properties.getDispatch().getRetryDelayMs());
                 return;
             }
 
-            DispatchOfferEntity createdOffer = tryCreateOfferAtomically(orderId, best, nextAttempt);
-            if (createdOffer != null) {
-                queueService.scheduleOfferTimeout(createdOffer.getId(), createdOffer.getExpiresAt());
-                log.info("Offered order {} to rider {} (dist={}km, batched={}, attempt={}, surge={}x)",
-                        orderId, best.riderId(), best.distanceKm(), best.batched(), nextAttempt, surge.surgeMultiplier());
-            } else {
-                // Rider filled up concurrently; re-enqueue immediately to try next candidate
-                queueService.scheduleRetry(orderId, 200);
+            // Try top candidates in-memory before falling back to retry (avoids 200ms sleep on concurrent fill)
+            int maxTries = Math.min(ranked.size(), 5);
+            for (int i = 0; i < maxTries; i++) {
+                CandidateChoice choice = ranked.get(i);
+                DispatchOfferEntity createdOffer = tryCreateOfferAtomically(orderId, choice, nextAttempt);
+                if (createdOffer != null) {
+                    queueService.scheduleOfferTimeout(createdOffer.getId(), createdOffer.getExpiresAt());
+                    log.info("Offered order {} to rider {} (dist={}km, batched={}, attempt={}, surge={}x)",
+                            orderId, choice.riderId(), choice.distanceKm(), choice.batched(), nextAttempt, surge.surgeMultiplier());
+                    return;
+                }
             }
+
+            // All top candidates filled up concurrently -> brief delayed retry
+            queueService.scheduleRetry(orderId, 200);
         } finally {
-            String current = redisTemplate.opsForValue().get(lockKey);
-            if (lockToken.equals(current)) {
-                redisTemplate.delete(lockKey);
-            }
+            try {
+                redisTemplate.execute(UNLOCK_SCRIPT, List.of(lockKey), lockToken);
+            } catch (Exception ignored) {}
         }
     }
 
     private record CandidateChoice(UUID riderId, double distanceKm, boolean batched, double score) {}
 
-    private CandidateChoice findBestCandidate(OrderEntity order, List<Double> radii, Set<UUID> excludedRiders) {
+    private List<CandidateChoice> findRankedCandidates(OrderEntity order, List<Double> radii, Set<UUID> excludedRiders) {
         for (double radiusKm : radii) {
             List<LocationDtos.NearbyRider> nearby = locationService.findNearestOnlineRiders(
                     order.getPickupLat(), order.getPickupLng(), radiusKm, 500
@@ -286,7 +295,17 @@ public class DispatchWorker implements SmartLifecycle {
             // Batch fetch capacity + active orders + in-flight pending offers for all nearby riders in 1 SQL query
             Map<UUID, RiderLoad> loadMap = loadRiderCapacities(candidateIds);
 
-            CandidateChoice bestInRadius = null;
+            // Batch fetch active READY orders ONCE for all eligible riders who already hold 1+ orders (eliminates N+1!)
+            List<UUID> busyEligibleRiderIds = new ArrayList<>();
+            for (UUID rid : candidateIds) {
+                RiderLoad load = loadMap.get(rid);
+                if (load != null && load.activeOrders() > 0 && load.activeOrders() + load.pendingOffers() < load.capacity()) {
+                    busyEligibleRiderIds.add(rid);
+                }
+            }
+            Map<UUID, List<OrderEntity>> activeReadyByRider = batchingScorer.loadActiveReadyOrdersByRider(busyEligibleRiderIds);
+
+            List<CandidateChoice> candidates = new ArrayList<>();
             for (LocationDtos.NearbyRider nr : nearby) {
                 if (excludedRiders.contains(nr.riderId())) continue;
                 RiderLoad load = loadMap.get(nr.riderId());
@@ -301,7 +320,8 @@ public class DispatchWorker implements SmartLifecycle {
                 double score = nr.distanceKm();
 
                 if (load.activeOrders() > 0) {
-                    BatchingScorer.BatchEvaluation batchEval = batchingScorer.evaluate(nr.riderId(), order);
+                    BatchingScorer.BatchEvaluation batchEval =
+                            batchingScorer.evaluateWithOrders(activeReadyByRider.get(nr.riderId()), order);
                     isBatched = batchEval.batchable();
                     score += batchEval.scoreAdjustmentKm();
                 } else {
@@ -309,16 +329,15 @@ public class DispatchWorker implements SmartLifecycle {
                     score += load.pendingOffers() * 0.25;
                 }
 
-                if (bestInRadius == null || score < bestInRadius.score()) {
-                    bestInRadius = new CandidateChoice(nr.riderId(), nr.distanceKm(), isBatched, score);
-                }
+                candidates.add(new CandidateChoice(nr.riderId(), nr.distanceKm(), isBatched, score));
             }
 
-            if (bestInRadius != null) {
-                return bestInRadius;
+            if (!candidates.isEmpty()) {
+                candidates.sort(Comparator.comparingDouble(CandidateChoice::score));
+                return candidates;
             }
         }
-        return null;
+        return List.of();
     }
 
     private record RiderLoad(int capacity, int activeOrders, int pendingOffers) {}
@@ -352,12 +371,9 @@ public class DispatchWorker implements SmartLifecycle {
                 Instant now = Instant.now();
 
                 // Lock order first, then rider (strict global order: orders -> riders)
+                // uq_offers_one_pending_per_order enforces single active pending offer at DB level
                 OrderEntity order = orderRepository.findByIdForUpdate(orderId).orElse(null);
                 if (order == null || order.getStatus() != OrderStatus.READY || order.getRiderId() != null) {
-                    return null;
-                }
-
-                if (offerRepository.findActivePendingOfferForOrder(orderId, now).isPresent()) {
                     return null;
                 }
 
