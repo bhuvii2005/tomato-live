@@ -10,7 +10,8 @@ spring:
     password: ${DATABASE_PASSWORD:tomato_dev_password}
     hikari:
       maximum-pool-size: ${DB_POOL_SIZE:15}
-      minimum-idle: 2
+      minimum-idle: 0
+      idle-timeout: 120000
   jpa:
     open-in-view: false
     hibernate:

@@ -287,3 +287,15 @@ Every implementation phase is logged below with **what changed**, **why it was d
 
 ### Why It Was Done
 - Live profiling against Render (0.1 CPU) + Neon Postgres + Redis Cloud showed that 18–45 sequential WAN round-trips per order dispatch created backlog under concurrent order bursts. Reducing dispatch to 4–5 round-trips cuts cloud dispatch latency dramatically while keeping every concurrency invariant intact.
+
+---
+
+## Phase 13 — Serverless Postgres (Neon Free) CU-Hour Preservation Under 24/7 Keep-Alive
+**Status:** Completed
+
+### What Changed
+1. **`DispatchWorker.databaseSafetySweep`:** Runs every 10s whenever dispatch has been active within 3 minutes or Redis has pending timers/retries, and throttles to once every 30 minutes when completely idle.
+2. **`application.yml`:** Set HikariCP `minimum-idle: 0` and `idle-timeout: 120000` so idle DB connections close cleanly after 2 minutes of inactivity.
+
+### Why It Was Done
+- Allows an external HTTP monitor (e.g., UptimeRobot pinging `/api-docs` every 10 minutes) to keep Render Free warm 24/7 without keeping Neon PostgreSQL awake 24/7 (preventing Neon's 100 CU-hours/month free quota from running out before 31 Jan).

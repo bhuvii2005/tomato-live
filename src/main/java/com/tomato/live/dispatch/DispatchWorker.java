@@ -63,6 +63,8 @@ public class DispatchWorker implements SmartLifecycle {
 
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final String consumerName = "worker-" + UUID.randomUUID().toString().substring(0, 8);
+    private volatile long lastDispatchActivityMs = System.currentTimeMillis();
+    private volatile long lastDbSweepMs = 0L;
     private ExecutorService consumerExecutor;
     private ExecutorService workerPool;
 
@@ -210,6 +212,7 @@ public class DispatchWorker implements SmartLifecycle {
      * Core asynchronous dispatch algorithm for a single READY order.
      */
     public void dispatchOrder(UUID orderId) {
+        lastDispatchActivityMs = System.currentTimeMillis();
         String lockKey = "lock:dispatch:order:" + orderId;
         String lockToken = UUID.randomUUID().toString();
         Boolean acquired = redisTemplate.opsForValue().setIfAbsent(lockKey, lockToken, Duration.ofSeconds(5));
@@ -474,10 +477,24 @@ public class DispatchWorker implements SmartLifecycle {
     @Scheduled(fixedDelay = 10000)
     public void databaseSafetySweep() {
         if (!properties.isWorkerEnabled() || !running.get()) return;
+        long nowMs = System.currentTimeMillis();
+        // When completely idle for >3 min with 0 pending Redis timers, throttle DB sweep to every 30 min
+        // so serverless Postgres (e.g. Neon free tier) can auto-suspend and preserve monthly CU-hours.
+        if (nowMs - lastDispatchActivityMs > 180_000L && nowMs - lastDbSweepMs < 1_800_000L) {
+            try {
+                Long pendingTimers = redisTemplate.opsForZSet().zCard(DispatchQueueService.OFFER_TIMEOUT_ZSET);
+                Long pendingRetries = redisTemplate.opsForZSet().zCard(DispatchQueueService.RETRY_ORDERS_ZSET);
+                if ((pendingTimers == null || pendingTimers == 0L) && (pendingRetries == null || pendingRetries == 0L)) {
+                    return;
+                }
+            } catch (Exception ignored) {}
+        }
+        lastDbSweepMs = nowMs;
         try {
             Instant now = Instant.now();
             List<UUID> expired = offerRepository.findExpiredPendingOfferIds(now);
             for (UUID offerId : expired) {
+                lastDispatchActivityMs = nowMs;
                 offerAcceptService.expireOfferIfPending(offerId);
             }
 
@@ -492,6 +509,7 @@ public class DispatchWorker implements SmartLifecycle {
                     Double scheduledRetry = redisTemplate.opsForZSet()
                             .score(DispatchQueueService.RETRY_ORDERS_ZSET, order.getId().toString());
                     if (scheduledRetry == null) {
+                        lastDispatchActivityMs = nowMs;
                         queueService.enqueueDispatch(order.getId(), "safety_sweep");
                     }
                 }
