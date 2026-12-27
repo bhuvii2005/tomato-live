@@ -262,3 +262,13 @@ Every implementation phase is logged below with **what changed**, **why it was d
 
 ### Why It Was Done
 - Directly satisfies every pre-submission check (root `README.md`, root `ARCHITECTURE.md`, `.env.example`, test logins, feature status, AI usage log, incognito-accessible live URL, and zero-friction cloud deployment on Railway/Render/Fly.io/Neon/Upstash).
+
+---
+
+## Phase 11 — Free Cloud 512MB Container & 35-Day Unattended Uptime Hardening
+**Status:** Completed
+
+### What Changed
+1. **`Dockerfile`:** Tuned JVM flags to `-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=55.0 -Xss256k` so total JVM RSS (heap + metaspace + thread stacks) stays safely under 512 MB on free cloud tiers without OOMKills.
+2. **`application.yml`:** Lowered default `DB_POOL_SIZE` to `15` (`minimum-idle: 2`) to fit free managed Postgres connection caps (Neon/Render/Supabase) and raised Redis command timeout to `5000ms` for cloud WAN resilience.
+3. **`DispatchWorker.java`:** Increased `XREADGROUP BLOCK` from `250ms` to `1500ms` (cuts idle cloud Redis round-trips 6× with zero added dispatch latency) and called `XDEL` right after `XACK` so `dispatch:orders` stream memory stays bounded near 0 KB on 30 MB free Redis Cloud instances.

@@ -159,7 +159,7 @@ public class DispatchWorker implements SmartLifecycle {
                 @SuppressWarnings("unchecked")
                 List<MapRecord<String, Object, Object>> records = redisTemplate.opsForStream().read(
                         Consumer.from(DispatchQueueService.CONSUMER_GROUP, consumerName),
-                        StreamReadOptions.empty().count(20).block(Duration.ofMillis(250)),
+                        StreamReadOptions.empty().count(20).block(Duration.ofMillis(1500)),
                         StreamOffset.create(DispatchQueueService.DISPATCH_STREAM, ReadOffset.lastConsumed())
                 );
 
@@ -182,6 +182,10 @@ public class DispatchWorker implements SmartLifecycle {
                                 redisTemplate.opsForStream().acknowledge(
                                         DispatchQueueService.DISPATCH_STREAM,
                                         DispatchQueueService.CONSUMER_GROUP,
+                                        rec.getId()
+                                );
+                                redisTemplate.opsForStream().delete(
+                                        DispatchQueueService.DISPATCH_STREAM,
                                         rec.getId()
                                 );
                             } catch (Exception ignored) {}

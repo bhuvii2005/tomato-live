@@ -9,8 +9,8 @@ spring:
     username: ${DATABASE_USER:tomato}
     password: ${DATABASE_PASSWORD:tomato_dev_password}
     hikari:
-      maximum-pool-size: ${DB_POOL_SIZE:30}
-      minimum-idle: 5
+      maximum-pool-size: ${DB_POOL_SIZE:15}
+      minimum-idle: 2
   jpa:
     open-in-view: false
     hibernate:
@@ -30,7 +30,7 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
-      timeout: 3000ms
+      timeout: 5000ms
       repositories:
         enabled: false
   jackson:

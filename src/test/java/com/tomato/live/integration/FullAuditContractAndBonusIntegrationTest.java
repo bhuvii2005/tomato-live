@@ -83,14 +83,21 @@ class FullAuditContractAndBonusIntegrationTest {
 
     @org.junit.jupiter.api.BeforeEach
     void isolateGeoIndex() {
-        // Clear any leftover online riders from rapid back-to-back test runs so geo clusters stay isolated
+        // Clear leftover unassigned READY orders and online riders from prior test runs so clusters stay isolated
+        jdbcTemplate.update("UPDATE dispatch_offers SET status = 'SUPERSEDED', responded_at = NOW() WHERE status = 'PENDING'");
+        jdbcTemplate.update("UPDATE orders SET status = 'CANCELLED', cancelled_at = NOW() WHERE status = 'READY' AND rider_id IS NULL");
         Set<String> prevRiders = redisTemplate.opsForZSet().range(LocationRedisKeys.RIDERS_HEARTBEAT, 0, -1);
         if (prevRiders != null && !prevRiders.isEmpty()) {
             for (String r : prevRiders) {
                 redisTemplate.delete(LocationRedisKeys.riderOnline(r));
             }
         }
-        redisTemplate.delete(List.of(LocationRedisKeys.RIDERS_GEO, LocationRedisKeys.RIDERS_HEARTBEAT));
+        redisTemplate.delete(List.of(
+                LocationRedisKeys.RIDERS_GEO,
+                LocationRedisKeys.RIDERS_HEARTBEAT,
+                DispatchQueueService.OFFER_TIMEOUT_ZSET,
+                DispatchQueueService.RETRY_ORDERS_ZSET
+        ));
     }
 
     @AfterEach

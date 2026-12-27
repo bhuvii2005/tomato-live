@@ -18,4 +18,4 @@ ENV PORT=8080 \
     RATE_LIMIT_ENABLED=true
 HEALTHCHECK --interval=15s --timeout=5s --start-period=25s --retries=3 \
     CMD wget -qO- http://localhost:${PORT}/health || exit 1
-ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-XX:+UseContainerSupport", "-XX:InitialRAMPercentage=25.0", "-XX:MaxRAMPercentage=55.0", "-Xss256k", "-jar", "/app/app.jar"]

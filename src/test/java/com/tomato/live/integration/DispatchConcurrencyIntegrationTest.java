@@ -55,6 +55,26 @@ class DispatchConcurrencyIntegrationTest {
     @Autowired private DispatchOfferRepository offerRepository;
     @Autowired private OrderRepository orderRepository;
     @Autowired private RiderRepository riderRepository;
+    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    @Autowired private org.springframework.data.redis.core.StringRedisTemplate redisTemplate;
+
+    @org.junit.jupiter.api.BeforeEach
+    void isolateDispatchState() {
+        jdbcTemplate.update("UPDATE dispatch_offers SET status = 'SUPERSEDED', responded_at = NOW() WHERE status = 'PENDING'");
+        jdbcTemplate.update("UPDATE orders SET status = 'CANCELLED', cancelled_at = NOW() WHERE status = 'READY' AND rider_id IS NULL");
+        Set<String> prevRiders = redisTemplate.opsForZSet().range(com.tomato.live.locations.LocationRedisKeys.RIDERS_HEARTBEAT, 0, -1);
+        if (prevRiders != null) {
+            for (String r : prevRiders) {
+                redisTemplate.delete(com.tomato.live.locations.LocationRedisKeys.riderOnline(r));
+            }
+        }
+        redisTemplate.delete(List.of(
+                com.tomato.live.locations.LocationRedisKeys.RIDERS_GEO,
+                com.tomato.live.locations.LocationRedisKeys.RIDERS_HEARTBEAT,
+                DispatchQueueService.OFFER_TIMEOUT_ZSET,
+                DispatchQueueService.RETRY_ORDERS_ZSET
+        ));
+    }
 
     @Test
     void endToEndPaymentWebhookIdempotencyDispatchAndSupport() throws Exception {
